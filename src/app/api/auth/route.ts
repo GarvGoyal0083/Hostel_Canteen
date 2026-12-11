@@ -15,6 +15,7 @@ import {
   verifyPassword,
 } from "@/lib/password";
 import { errorResponse } from "@/lib/apiError";
+import { isStudentPortalEnabled } from "@/lib/featureFlags";
 import {
   lockedForSeconds,
   loginKeys,
@@ -69,6 +70,7 @@ export async function GET() {
     // Raw sync errors can contain DB details: only admins see them
     supabase_sync_error: admin && !isExecutive ? getLastSyncError() : null,
     environment_mode: db.meta.environment_mode,
+    student_portal_enabled: isStudentPortalEnabled(),
     // Sales executives only ever see their own session; no team or student lists here
     available_admins: admin && !isExecutive
       ? db.users

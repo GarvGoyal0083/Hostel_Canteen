@@ -34,14 +34,16 @@ interface LoginViewProps {
   }>;
   onLoginSuccess: (admin: AdminUser) => void;
   onCustomerLoginSuccess?: (customer: Customer | null) => void;
+  /** Server switch STUDENT_PORTAL_ENABLED (via /api/auth). Off unless explicitly enabled. */
+  studentPortalEnabled?: boolean;
 }
-
-const SHOW_STUDENT_PORTAL = false; // Temporarily hidden
 
 export function LoginView({
   onLoginSuccess,
   onCustomerLoginSuccess,
+  studentPortalEnabled = false,
 }: LoginViewProps) {
+  const SHOW_STUDENT_PORTAL = studentPortalEnabled;
   const [portalMode, setPortalMode] = useState<"admin" | "customer">(
     SHOW_STUDENT_PORTAL ? "customer" : "admin"
   );

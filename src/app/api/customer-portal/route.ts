@@ -20,6 +20,7 @@ import {
   studentSessionCookieOptions,
 } from "@/lib/auth";
 import { errorResponse } from "@/lib/apiError";
+import { isStudentPortalEnabled, STUDENT_PORTAL_DISABLED_MESSAGE } from "@/lib/featureFlags";
 import { MAX_PASSWORD_LENGTH, MIN_STUDENT_PASSWORD_LENGTH } from "@/lib/password";
 import {
   getClientIp,
@@ -63,6 +64,16 @@ async function resolveAllowedCustomerId(requestedId: string | null): Promise<str
   return null;
 }
 
+function portalDisabledResponse(): NextResponse {
+  return NextResponse.json({ error: STUDENT_PORTAL_DISABLED_MESSAGE }, { status: 403 });
+}
+
+/** When the portal is off, only admin-panel users (admin preview) may use this API. */
+async function blockedWhilePortalDisabled(): Promise<boolean> {
+  if (isStudentPortalEnabled()) return false;
+  return !(await getAuthenticatedAdmin());
+}
+
 function withStudentSession(res: NextResponse, customerId: string): NextResponse {
   res.cookies.set(
     STUDENT_SESSION_COOKIE_NAME,
@@ -73,6 +84,7 @@ function withStudentSession(res: NextResponse, customerId: string): NextResponse
 }
 
 export async function GET(req: NextRequest) {
+  if (await blockedWhilePortalDisabled()) return portalDisabledResponse();
   try {
     await ensureDatabaseSync();
     const { searchParams } = new URL(req.url);
@@ -136,6 +148,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (await blockedWhilePortalDisabled()) return portalDisabledResponse();
   try {
     await ensureDatabaseSync();
     const body = await req.json();
@@ -346,6 +359,9 @@ export async function POST(req: NextRequest) {
     // =========================================================================
     // ACTION: REGISTER NEW STUDENT
     // =========================================================================
+    // Student login/registration are never available while the portal is off (even for admins).
+    if (action !== "order" && !isStudentPortalEnabled()) return portalDisabledResponse();
+
     if (action === "register") {
       if (!name) {
         return NextResponse.json(

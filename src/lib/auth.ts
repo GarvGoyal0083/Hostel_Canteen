@@ -5,6 +5,7 @@ import { AdminUser, UserRole } from "@/types/pos";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { ensureDatabaseSync } from "@/lib/db/store";
 import { ADMIN_EMAILS, isAdminEmail } from "@/lib/roles";
+import { isStudentPortalEnabled } from "@/lib/featureFlags";
 
 export { ADMIN_EMAILS, isAdminEmail };
 
@@ -88,6 +89,8 @@ export function studentSessionCookieOptions() {
 
 /** Id of the student logged in through the portal, if the cookie is valid. */
 export async function getAuthenticatedStudentId(): Promise<string | null> {
+  // While the portal is switched off, existing student cookies grant nothing anywhere.
+  if (!isStudentPortalEnabled()) return null;
   try {
     const cookieStore = await cookies();
     return verifyStudentSessionToken(cookieStore.get(STUDENT_SESSION_COOKIE_NAME)?.value);

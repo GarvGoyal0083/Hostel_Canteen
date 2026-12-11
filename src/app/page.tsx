@@ -123,6 +123,7 @@ export default function HostelCanteenPosApp() {
   >([]);
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [studentPortalEnabled, setStudentPortalEnabled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedInventoryProductId, setSelectedInventoryProductId] = useState<
     string | null
@@ -277,6 +278,7 @@ export default function HostelCanteenPosApp() {
           const data = await res.json();
           setAvailableAdmins(data.available_admins || []);
           setAvailableCustomers(data.available_customers || []);
+          setStudentPortalEnabled(data.student_portal_enabled === true);
           if (data.authenticated && data.admin) {
             setAdmin(data.admin);
           }
@@ -341,6 +343,7 @@ export default function HostelCanteenPosApp() {
       <LoginView
         availableAdmins={availableAdmins}
         availableCustomers={availableCustomers}
+        studentPortalEnabled={studentPortalEnabled}
         onLoginSuccess={(loggedInAdmin) => setAdmin(loggedInAdmin)}
         onCustomerLoginSuccess={(customer) => {
           setLoggedInCustomer(customer);

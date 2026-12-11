@@ -19,6 +19,7 @@ export default function LoginPage() {
     }>
   >([]);
   const [loading, setLoading] = useState(true);
+  const [studentPortalEnabled, setStudentPortalEnabled] = useState(false);
 
   useEffect(() => {
     async function checkSession() {
@@ -28,6 +29,7 @@ export default function LoginPage() {
           const data = await res.json();
           setAvailableAdmins(data.available_admins || []);
           setAvailableCustomers(data.available_customers || []);
+          setStudentPortalEnabled(data.student_portal_enabled === true);
           if (data.authenticated && data.admin) {
             router.push("/");
             return;
@@ -52,6 +54,7 @@ export default function LoginPage() {
     <LoginView
       availableAdmins={availableAdmins}
       availableCustomers={availableCustomers}
+      studentPortalEnabled={studentPortalEnabled}
       onLoginSuccess={(_admin: AdminUser) => {
         router.push("/");
       }}
