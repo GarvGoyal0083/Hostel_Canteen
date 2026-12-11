@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import { createSaleTransaction, ensureDatabaseSync, listSales } from "@/lib/db/store";
 import { notifyCustomerOfOrderPlaced } from "@/lib/push/webPush";
@@ -49,9 +50,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to complete sale." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to complete sale.", 400);
   }
 }

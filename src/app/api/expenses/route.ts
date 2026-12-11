@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import { createExpense, listExpenses, voidExpense } from "@/lib/db/store";
 
@@ -26,10 +27,7 @@ export async function POST(req: NextRequest) {
     const expense = await createExpense(body, auth.admin.full_name);
     return NextResponse.json({ expense }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create expense." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to create expense.", 400);
   }
 }
 
@@ -46,9 +44,6 @@ export async function PATCH(req: NextRequest) {
     );
     return NextResponse.json({ expense });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to void expense." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to void expense.", 400);
   }
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import {
   createCustomer,
@@ -41,12 +42,6 @@ export async function POST(req: NextRequest) {
     const customer = await createCustomer(body, auth.admin.full_name);
     return NextResponse.json({ customer }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Failed to process customer action.",
-      },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to process customer action.", 400);
   }
 }

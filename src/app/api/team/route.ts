@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import {
   createSalesExecutive,
@@ -36,10 +37,7 @@ export async function POST(req: NextRequest) {
     );
     return NextResponse.json({ executive }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to add Sales Executive." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to add Sales Executive.", 400);
   }
 }
 
@@ -71,9 +69,6 @@ export async function PATCH(req: NextRequest) {
     }
     return NextResponse.json({ error: "Invalid action." }, { status: 400 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Team action failed." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Team action failed.", 400);
   }
 }

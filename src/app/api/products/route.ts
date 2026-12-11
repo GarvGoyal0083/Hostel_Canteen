@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import { createProduct, ensureDatabaseSync, listProducts } from "@/lib/db/store";
 
@@ -25,9 +26,6 @@ export async function POST(req: NextRequest) {
     const product = await createProduct(body, auth.admin.full_name);
     return NextResponse.json({ product }, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create product." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to create product.", 400);
   }
 }

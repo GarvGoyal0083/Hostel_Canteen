@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireExecutiveAuth } from "@/lib/auth";
 import {
   DuplicateCustomerError,
@@ -44,9 +45,6 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to add student." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to add student.", 400);
   }
 }

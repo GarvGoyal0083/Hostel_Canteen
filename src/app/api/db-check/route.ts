@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { getMysqlCredentials, isMysqlConfigured, getMysqlPool } from "@/lib/mysql/client";
 import type { RowDataPacket } from "mysql2";
+import { requireAdminAuth } from "@/lib/auth";
 
+// Database diagnostics: admin panel only (shows host / user / database names).
 export async function GET() {
+  const auth = await requireAdminAuth();
+  if (!auth.authorized) return auth.response;
+
   const creds = getMysqlCredentials();
   const configured = isMysqlConfigured();
 
@@ -49,9 +54,10 @@ export async function GET() {
       rows_found: rows.length,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    console.error("[db-check] MySQL connection failed:", err);
+    const code = (err as { code?: unknown })?.code;
     diagnostic.connection_status = "connection_failed";
-    diagnostic.error = message;
+    diagnostic.error = `Could not connect to MySQL${typeof code === "string" ? ` (${code})` : ""}. Check server logs for details.`;
     return NextResponse.json(diagnostic, { status: 500 });
   }
 }

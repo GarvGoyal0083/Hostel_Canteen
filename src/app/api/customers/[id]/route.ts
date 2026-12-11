@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import {
   deleteCustomer,
@@ -18,10 +19,7 @@ export async function GET(
     const details = getCustomerDetailsWithLedger(id);
     return NextResponse.json(details);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Customer not found." },
-      { status: 404 }
-    );
+    return errorResponse(err, "Customer not found.", 404);
   }
 }
 
@@ -38,10 +36,7 @@ export async function PATCH(
     const customer = await updateCustomer(id, body, auth.admin.full_name);
     return NextResponse.json({ customer });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update customer." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to update customer.", 400);
   }
 }
 
@@ -57,9 +52,6 @@ export async function DELETE(
     await deleteCustomer(id, auth.admin.full_name);
     return NextResponse.json({ success: true });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to delete student." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to delete student.", 400);
   }
 }

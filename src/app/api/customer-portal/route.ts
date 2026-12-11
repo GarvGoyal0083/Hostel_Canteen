@@ -4,12 +4,31 @@ import {
   createSaleTransaction,
   DELIVERY_PRODUCT_ID,
   ensureDatabaseSync,
+  getActiveCustomer,
   getCanteenStatus,
   getCustomerDetailsWithLedger,
   listCustomers,
   listProducts,
   savePushSubscription,
+  verifyStudentLogin,
 } from "@/lib/db/store";
+import {
+  getAuthenticatedAdmin,
+  getAuthenticatedStudentId,
+  signStudentSessionToken,
+  STUDENT_SESSION_COOKIE_NAME,
+  studentSessionCookieOptions,
+} from "@/lib/auth";
+import { errorResponse } from "@/lib/apiError";
+import { MAX_PASSWORD_LENGTH, MIN_STUDENT_PASSWORD_LENGTH } from "@/lib/password";
+import {
+  getClientIp,
+  lockedForSeconds,
+  loginKeys,
+  recordLoginFailure,
+  recordLoginSuccess,
+  tooManyAttemptsResponse,
+} from "@/lib/rateLimit";
 import { PaymentMethod, PaymentStatus } from "@/types/pos";
 import {
   notifyCustomerOfOrderPlaced,
@@ -23,11 +42,48 @@ function normalizePhone(p?: string | null): string {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
+const MAX_ORDER_LINES = 50;
+const MAX_LINE_QUANTITY = 50;
+const ALLOWED_PORTAL_PAYMENT_METHODS = ["Cash", "UPI", "Unpaid"];
+
+function clip(value: unknown, max: number): string {
+  return String(value ?? "").trim().slice(0, max);
+}
+
+/**
+ * Which student this request may act for: the logged-in student (from the signed cookie),
+ * or, for an admin previewing the portal, the requested student.
+ */
+async function resolveAllowedCustomerId(requestedId: string | null): Promise<string | null> {
+  const studentId = await getAuthenticatedStudentId();
+  if (studentId) {
+    if (!requestedId || requestedId === studentId) return studentId;
+  }
+  if (requestedId && (await getAuthenticatedAdmin())) return requestedId;
+  return null;
+}
+
+function withStudentSession(res: NextResponse, customerId: string): NextResponse {
+  res.cookies.set(
+    STUDENT_SESSION_COOKIE_NAME,
+    signStudentSessionToken(customerId),
+    studentSessionCookieOptions()
+  );
+  return res;
+}
+
 export async function GET(req: NextRequest) {
   try {
     await ensureDatabaseSync();
     const { searchParams } = new URL(req.url);
-    const customerId = searchParams.get("customerId");
+    const requestedId = searchParams.get("customerId");
+    const customerId = requestedId ? await resolveAllowedCustomerId(requestedId) : null;
+    if (requestedId && !customerId) {
+      return NextResponse.json(
+        { error: "Please sign in to view your student passbook." },
+        { status: 401 }
+      );
+    }
 
     // Public-safe product catalog (hides private purchase_price & unit profit margin)
     const activeProducts = listProducts({ includeInactive: false })
@@ -75,15 +131,7 @@ export async function GET(req: NextRequest) {
       canteen_status: getCanteenStatus(),
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to load customer portal data.",
-      },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to load customer portal data.");
   }
 }
 
@@ -91,35 +139,64 @@ export async function POST(req: NextRequest) {
   try {
     await ensureDatabaseSync();
     const body = await req.json();
-    const action = String(body.action || "login").toLowerCase();
-    const name = String(body.name || "").trim();
-    const roomNumber = String(body.room_number || "").trim();
-    const phone = String(body.phone || body.mobile || "").trim();
-    const password = String(body.password || "").trim();
+    const action = clip(body.action || "login", 20).toLowerCase();
+    const name = clip(body.name, 80);
+    const roomNumber = clip(body.room_number, 20);
+    const phone = clip(body.phone || body.mobile, 20);
+    const password = String(body.password ?? "").trim();
     const mobileDigits = normalizePhone(phone);
 
-    const customers = listCustomers();
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      return NextResponse.json({ error: "Password is too long." }, { status: 400 });
+    }
 
     // =========================================================================
     // ACTION: PLACE STUDENT ORDER (Self-Service with Room Delivery option)
     // =========================================================================
     if (action === "order") {
-      const customerId = String(body.customer_id || "").trim();
-      const items = Array.isArray(body.items) ? body.items : [];
+      const customerId = await resolveAllowedCustomerId(
+        clip(body.customer_id, 64) || null
+      );
+      const rawItems: unknown[] = Array.isArray(body.items) ? body.items : [];
       const roomDelivery = Boolean(body.room_delivery);
-      const deliveryRoom = String(body.room_number || "").trim();
-      const deliveryNotes = String(body.notes || "").trim();
-      const paymentMethod = String(body.payment_method || "Unpaid");
-      const upiRef = String(body.upi_reference || "").trim();
+      const deliveryRoom = roomNumber;
+      const deliveryNotes = clip(body.notes, 300);
+      const paymentMethod = clip(body.payment_method || "Unpaid", 20);
+      const upiRef = clip(body.upi_reference, 64);
 
-      if (!customerId) {
+      if (!customerId || !getActiveCustomer(customerId)) {
         return NextResponse.json(
           { error: "Please log in with your name or room to place an order." },
           { status: 401 }
         );
       }
 
-      if (!items || items.length === 0) {
+      if (!ALLOWED_PORTAL_PAYMENT_METHODS.includes(paymentMethod)) {
+        return NextResponse.json({ error: "Invalid payment method." }, { status: 400 });
+      }
+
+      if (rawItems.length > MAX_ORDER_LINES) {
+        return NextResponse.json({ error: "Too many items in one order." }, { status: 400 });
+      }
+
+      const items: Array<{ product_id: string; quantity: number }> = [];
+      for (const raw of rawItems) {
+        const item = raw as { product_id?: unknown; quantity?: unknown };
+        const productId = typeof item?.product_id === "string" ? item.product_id.trim() : "";
+        const qty = Math.floor(Number(item?.quantity));
+        if (!productId || productId.length > 64 || productId === DELIVERY_PRODUCT_ID) {
+          return NextResponse.json({ error: "Invalid product in cart." }, { status: 400 });
+        }
+        if (!Number.isFinite(qty) || qty < 1 || qty > MAX_LINE_QUANTITY) {
+          return NextResponse.json(
+            { error: `Quantity must be between 1 and ${MAX_LINE_QUANTITY}.` },
+            { status: 400 }
+          );
+        }
+        items.push({ product_id: productId, quantity: qty });
+      }
+
+      if (items.length === 0) {
         return NextResponse.json(
           { error: "Your cart is empty. Please add snacks to place an order." },
           { status: 400 }
@@ -143,12 +220,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const saleItems = items.map(
-        (i: { product_id: string; quantity: number }) => ({
-          product_id: i.product_id,
-          quantity: Math.max(1, Math.floor(Number(i.quantity) || 1)),
-        })
-      );
+      const saleItems = items.map((i) => ({ product_id: i.product_id, quantity: i.quantity }));
 
       if (roomDelivery) {
         saleItems.push({
@@ -163,9 +235,7 @@ export async function POST(req: NextRequest) {
       for (const reqItem of items) {
         const prod = dbProducts.find((p) => p.id === reqItem.product_id);
         if (prod) {
-          itemsTotal +=
-            prod.selling_price *
-            Math.max(1, Math.floor(Number(reqItem.quantity) || 1));
+          itemsTotal += prod.selling_price * reqItem.quantity;
         }
       }
       const deliveryFee = roomDelivery ? 20 : 0;
@@ -224,10 +294,12 @@ export async function POST(req: NextRequest) {
       const pushSubscription = body.push_subscription;
       if (
         pushSubscription &&
-        pushSubscription.endpoint &&
+        typeof pushSubscription.endpoint === "string" &&
+        pushSubscription.endpoint.startsWith("https://") &&
+        pushSubscription.endpoint.length <= 1000 &&
         pushSubscription.keys &&
-        pushSubscription.keys.p256dh &&
-        pushSubscription.keys.auth
+        typeof pushSubscription.keys.p256dh === "string" &&
+        typeof pushSubscription.keys.auth === "string"
       ) {
         savePushSubscription({
           endpoint: pushSubscription.endpoint,
@@ -293,12 +365,22 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      if (!password || password.length < 3) {
+      if (!password || password.length < MIN_STUDENT_PASSWORD_LENGTH) {
         return NextResponse.json(
-          { error: "Please create a custom password (at least 3 characters)." },
+          {
+            error: `Please create a custom password (at least ${MIN_STUDENT_PASSWORD_LENGTH} characters).`,
+          },
           { status: 400 }
         );
       }
+
+      // Registration is throttled per IP as well, to stop scripted mass sign-ups.
+      const regKeys = [`student-register:${getClientIp(req)}`];
+      const regWait = lockedForSeconds(regKeys);
+      if (regWait > 0) return tooManyAttemptsResponse(regWait);
+      recordLoginFailure(regKeys);
+
+      const customers = listCustomers();
 
       // Check if student with this mobile number already exists (if provided)
       if (mobileDigits && mobileDigits.length >= 10) {
@@ -308,7 +390,7 @@ export async function POST(req: NextRequest) {
         if (existingPhone) {
           return NextResponse.json(
             {
-              error: `An account with this mobile number already exists for "${existingPhone.name}". Please Sign In using your Name and Password.`,
+              error: "An account with this mobile number already exists. Please Sign In using your Name and Password.",
             },
             { status: 400 }
           );
@@ -341,11 +423,10 @@ export async function POST(req: NextRequest) {
         "Student Self-Portal"
       );
 
-      return NextResponse.json({
-        success: true,
-        customer: createdCustomer,
-        created: true,
-      });
+      return withStudentSession(
+        NextResponse.json({ success: true, customer: createdCustomer, created: true }),
+        createdCustomer.id
+      );
     }
 
     // =========================================================================
@@ -364,30 +445,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Match student: candidate match by Name or Room, then verify custom password
-    const candidateMatches = customers.filter((c) => {
-      const nameMatch = name && c.name.toLowerCase().includes(name.toLowerCase());
-      const roomMatch =
-        (roomNumber && (c.room_number || "").toLowerCase() === roomNumber.toLowerCase()) ||
-        (name && (c.room_number || "").toLowerCase() === name.toLowerCase());
-      return nameMatch || roomMatch;
-    });
+    const keys = loginKeys("student-login", req, name || roomNumber);
+    const wait = lockedForSeconds(keys);
+    if (wait > 0) return tooManyAttemptsResponse(wait);
 
-    const isPasswordMatch = (c: typeof customers[0]) => {
-      // 1. Primary check: Custom password match
-      if (c.password && c.password.trim() === password) return true;
-      // 2. Legacy fallback: if customer was created prior to custom passwords
-      if (!c.password && c.phone && normalizePhone(c.phone) === normalizePhone(password)) {
-        return true;
-      }
-      return false;
-    };
-
-    const verifiedCustomer =
-      candidateMatches.find(isPasswordMatch) ||
-      customers.find(isPasswordMatch);
+    // Only the student(s) matching this name / room are checked against the password.
+    const verifiedCustomer = verifyStudentLogin({ name, room_number: roomNumber }, password);
 
     if (!verifiedCustomer) {
+      recordLoginFailure(keys);
       return NextResponse.json(
         {
           error:
@@ -397,18 +463,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      customer: verifiedCustomer,
-      created: false,
-    });
-  } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Student portal authentication failed.",
-      },
-      { status: 400 }
+    recordLoginSuccess(keys);
+    return withStudentSession(
+      NextResponse.json({ success: true, customer: verifiedCustomer, created: false }),
+      verifiedCustomer.id
     );
+  } catch (err) {
+    return errorResponse(err, "Student portal request failed.");
   }
+}
+
+/** Student sign-out: clears the portal session cookie. */
+export async function DELETE() {
+  const res = NextResponse.json({ success: true });
+  res.cookies.delete(STUDENT_SESSION_COOKIE_NAME);
+  return res;
 }

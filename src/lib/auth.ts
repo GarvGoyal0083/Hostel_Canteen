@@ -19,10 +19,91 @@ export function stripSecrets(user: AdminUser): AdminUser {
 
 export const SESSION_COOKIE_NAME = "hc_pos_admin_session";
 
-function getSessionSecret(): string {
-  const secret = process.env.SESSION_SECRET || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  if (secret) return secret;
-  return "hostel-canteen-pos-stable-production-session-secret-2026";
+export const STUDENT_SESSION_COOKIE_NAME = "hc_pos_student_session";
+
+/** Throws when SESSION_SECRET is missing: there is deliberately no fallback. */
+export function getSessionSecret(): string {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret || !secret.trim()) {
+    throw new Error(
+      "SESSION_SECRET environment variable is not set. Refusing to sign or verify sessions."
+    );
+  }
+  return secret;
+}
+
+function sign(data: string, purpose: string): string {
+  return crypto
+    .createHmac("sha256", getSessionSecret())
+    .update(`${purpose}:${data}`)
+    .digest("base64url");
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
+
+// ------------------------------------------------------------------------------
+// Student (customer portal) sessions: a signed cookie holding only the student id.
+// ------------------------------------------------------------------------------
+
+const STUDENT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function signStudentSessionToken(customerId: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ cid: customerId, exp: Date.now() + STUDENT_SESSION_TTL_MS }),
+    "utf8"
+  ).toString("base64url");
+  return `${payload}.${sign(payload, "student")}`;
+}
+
+export function verifyStudentSessionToken(token: string | undefined): string | null {
+  if (!token) return null;
+  const [payload, signature] = token.split(".");
+  if (!payload || !signature) return null;
+  if (!safeEqual(signature, sign(payload, "student"))) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      cid?: string;
+      exp?: number;
+    };
+    if (!parsed.cid || !parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed.cid;
+  } catch {
+    return null;
+  }
+}
+
+export function studentSessionCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: STUDENT_SESSION_TTL_MS / 1000,
+  };
+}
+
+/** Id of the student logged in through the portal, if the cookie is valid. */
+export async function getAuthenticatedStudentId(): Promise<string | null> {
+  try {
+    const cookieStore = await cookies();
+    return verifyStudentSessionToken(cookieStore.get(STUDENT_SESSION_COOKIE_NAME)?.value);
+  } catch {
+    return null;
+  }
+}
+
+export function adminSessionCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24,
+  };
 }
 
 export interface SessionPayload {

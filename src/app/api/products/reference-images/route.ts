@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import { addProductReferenceImage } from "@/lib/db/store";
 
@@ -109,9 +110,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, product });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to save reference photo." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to save reference photo.", 400);
   }
 }

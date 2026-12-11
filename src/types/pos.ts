@@ -128,7 +128,10 @@ export interface Customer {
   name: string;
   room_number?: string | null;
   phone?: string | null;
+  /** scrypt hash of the student portal password. Stripped before any API response. */
   password?: string | null;
+  /** Set on API responses instead of the password. */
+  has_password?: boolean;
   registration_date: string;
   total_purchases: number;
   total_payments: number;

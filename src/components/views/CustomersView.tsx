@@ -288,7 +288,7 @@ export function CustomersView({
       name: c.name,
       room_number: c.room_number || "",
       phone: c.phone || "",
-      password: c.password || "",
+      password: "", // never pre-filled: stored passwords are hashed
       notes: c.notes || "",
       is_active: c.is_active ?? true,
     });
@@ -309,7 +309,8 @@ export function CustomersView({
           name: editForm.name.trim(),
           room_number: editForm.room_number.trim() || null,
           phone: editForm.phone.trim() || null,
-          password: editForm.password.trim() || null,
+          // Blank keeps the current password; only a new one is ever sent
+          ...(editForm.password.trim() ? { password: editForm.password.trim() } : {}),
           notes: editForm.notes.trim() || null,
           is_active: editForm.is_active,
         }),
@@ -847,8 +848,9 @@ export function CustomersView({
                   onChange={(e) =>
                     setNewForm((p) => ({ ...p, password: e.target.value }))
                   }
-                  placeholder="Set custom password for this student"
-                  minLength={3}
+                  placeholder="Set custom password for this student (min 6 chars)"
+                  minLength={6}
+                  maxLength={128}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-[#111827] text-xs font-mono"
                 />
                 <p className="text-[10px] text-gray-500 mt-1">
@@ -1021,9 +1023,9 @@ export function CustomersView({
                     onChange={(e) =>
                       setEditForm((p) => ({ ...p, password: e.target.value }))
                     }
-                    placeholder="Enter custom password (min 3 chars)"
-                    minLength={3}
-                    maxLength={30}
+                    placeholder="Enter a NEW password (min 6 chars) or leave blank to keep current"
+                    minLength={6}
+                    maxLength={128}
                     className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-mono text-[#111827] focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -1031,14 +1033,10 @@ export function CustomersView({
                 <div className="text-[11px] text-slate-600 space-y-1">
                   <div className="flex items-center justify-between bg-white/80 rounded-md px-2.5 py-1 border border-blue-100">
                     <span className="text-slate-500">
-                      Current Password:
+                      Portal Password:
                     </span>
-                    <span className="font-mono font-bold text-[#111827]">
-                      {editCustomer.password
-                        ? showEditPassword
-                          ? editCustomer.password
-                          : "••••••••"
-                        : "No password set"}
+                    <span className="font-bold text-[#111827]">
+                      {editCustomer.has_password ? "Set (hidden for security)" : "No password set"}
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 leading-relaxed">

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import {
   checkDuplicateUpiReference,
@@ -39,14 +40,6 @@ export async function POST(req: NextRequest) {
     const result = await recordManualPaymentForBill(body, auth.admin.full_name);
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to record manual payment.",
-      },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to record manual payment.", 400);
   }
 }

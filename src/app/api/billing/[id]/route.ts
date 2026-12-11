@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireExecutiveAuth } from "@/lib/auth";
 import {
   cancelExecutiveSale,
@@ -40,9 +41,6 @@ export async function PATCH(
       sale: toExecutiveSaleView(readDatabase(), sale, auth.user.id),
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update bill." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to update bill.", 400);
   }
 }

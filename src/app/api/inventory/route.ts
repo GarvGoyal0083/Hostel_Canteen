@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import {
   getProductStockSummaries,
@@ -38,14 +39,6 @@ export async function POST(req: NextRequest) {
     const result = await recordStockMovement(body, auth.admin.full_name);
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to record inventory movement.",
-      },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to record inventory movement.", 400);
   }
 }

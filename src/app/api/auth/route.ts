@@ -1,12 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AdminUser } from "@/types/pos";
 import {
+  adminSessionCookieOptions,
   getAuthenticatedUser,
   SESSION_COOKIE_NAME,
   signSessionToken,
   stripSecrets,
 } from "@/lib/auth";
-import { burnPasswordCheck, verifyPassword } from "@/lib/password";
+import {
+  burnPasswordCheck,
+  isPasswordHash,
+  MAX_PASSWORD_LENGTH,
+  timingSafeStringEqual,
+  verifyPassword,
+} from "@/lib/password";
+import { errorResponse } from "@/lib/apiError";
+import {
+  lockedForSeconds,
+  loginKeys,
+  recordLoginFailure,
+  recordLoginSuccess,
+  tooManyAttemptsResponse,
+} from "@/lib/rateLimit";
 import { isAdminEmail } from "@/lib/roles";
 import {
   ensureDatabaseSync,
@@ -18,6 +33,22 @@ import {
   writeDatabase,
 } from "@/lib/db/store";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
+
+/**
+ * Checks an admin password against env config. Prefers ADMIN_*_PASSWORD_HASH (scrypt, from
+ * scripts/hash-password.mjs); falls back to the plain ADMIN_*_PASSWORD var until it is replaced.
+ */
+function checkAdminPassword(
+  password: string,
+  config: { passwordHash: string | undefined; password: string | undefined }
+): boolean {
+  if (config.passwordHash && isPasswordHash(config.passwordHash.trim())) {
+    return verifyPassword(password, config.passwordHash.trim());
+  }
+  burnPasswordCheck(password); // keep timing similar to the hashed path
+  if (config.password) return timingSafeStringEqual(password, config.password);
+  return false;
+}
 
 export async function GET() {
   const admin = await getAuthenticatedUser();
@@ -35,7 +66,8 @@ export async function GET() {
     admin,
     supabase_configured: isSupabaseConfigured(),
     supabase_cloud_synced: getCloudPersistenceStatus(),
-    supabase_sync_error: getLastSyncError(),
+    // Raw sync errors can contain DB details: only admins see them
+    supabase_sync_error: admin && !isExecutive ? getLastSyncError() : null,
     environment_mode: db.meta.environment_mode,
     // Sales executives only ever see their own session; no team or student lists here
     available_admins: admin && !isExecutive
@@ -67,8 +99,8 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const email = (body.email || "").trim().toLowerCase();
-    const password = body.password || "";
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
 
     if (!email || !password) {
       return NextResponse.json(
@@ -76,6 +108,14 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (email.length > 254 || password.length > MAX_PASSWORD_LENGTH) {
+      return NextResponse.json({ error: "Invalid email or password." }, { status: 400 });
+    }
+
+    // Rate limiting: block repeated wrong passwords per IP+email (and per IP overall).
+    const rateKeys = loginKeys("admin-login", req, email);
+    const wait = lockedForSeconds(rateKeys);
+    if (wait > 0) return tooManyAttemptsResponse(wait);
 
     // 1. If Supabase Auth is configured, attempt Supabase signInWithPassword first
     if (isSupabaseConfigured()) {
@@ -111,14 +151,10 @@ export async function POST(req: NextRequest) {
             }
           }
           if (sessionUser) {
+            recordLoginSuccess(rateKeys);
             const token = signSessionToken(sessionUser);
             const res = NextResponse.json({ authenticated: true, admin: sessionUser });
-            res.cookies.set(SESSION_COOKIE_NAME, token, {
-              httpOnly: true,
-              sameSite: "lax",
-              path: "/",
-              maxAge: 60 * 60 * 24,
-            });
+            res.cookies.set(SESSION_COOKIE_NAME, token, adminSessionCookieOptions());
             return res;
           }
           // Not an admin or an executive: fall through to the checks below, which reject.
@@ -129,16 +165,23 @@ export async function POST(req: NextRequest) {
     // 2. Specific Authorized Admin Credentials Verification
     const AUTHORIZED_ADMINS: Record<
       string,
-      { name: string; password: string | undefined; role: "admin" | "manager" }
+      {
+        name: string;
+        password: string | undefined;
+        passwordHash: string | undefined;
+        role: "admin" | "manager";
+      }
     > = {
       "nidhishmathur2007@gmail.com": {
         name: "Nidhish Mathur (Founder)",
         password: process.env.ADMIN_NIDHISH_PASSWORD,
+        passwordHash: process.env.ADMIN_NIDHISH_PASSWORD_HASH,
         role: "admin",
       },
       "garvgoyal927@gmail.com": {
         name: "Garv Goyal (Co-Founder)",
         password: process.env.ADMIN_GARV_PASSWORD,
+        passwordHash: process.env.ADMIN_GARV_PASSWORD_HASH,
         role: "admin",
       },
     };
@@ -155,6 +198,7 @@ export async function POST(req: NextRequest) {
         !isAdminEmail(stored.email) &&
         verifyPassword(password, stored.password_hash)
       ) {
+        recordLoginSuccess(rateKeys);
         if (!stored.is_active) {
           return NextResponse.json(
             { error: "This account has been deactivated. Please contact an admin." },
@@ -177,15 +221,11 @@ export async function POST(req: NextRequest) {
         const executive = stripSecrets(stored);
         const execToken = signSessionToken(executive);
         const execRes = NextResponse.json({ authenticated: true, admin: executive });
-        execRes.cookies.set(SESSION_COOKIE_NAME, execToken, {
-          httpOnly: true,
-          sameSite: "lax",
-          path: "/",
-          maxAge: 60 * 60 * 24,
-        });
+        execRes.cookies.set(SESSION_COOKIE_NAME, execToken, adminSessionCookieOptions());
         return execRes;
       }
       if (!stored || stored.role !== "sales_executive") burnPasswordCheck(password);
+      recordLoginFailure(rateKeys);
       return NextResponse.json(
         { error: "Invalid email or password. Access restricted to authorized canteen staff." },
         { status: 401 }
@@ -202,15 +242,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!authConfig.password || password !== authConfig.password) {
+    if (!checkAdminPassword(password, authConfig)) {
+      recordLoginFailure(rateKeys);
       return NextResponse.json(
-        {
-          error:
-            "Incorrect password for admin account. Access denied.",
-        },
+        { error: "Invalid email or password. Access restricted to authorized canteen staff." },
         { status: 401 }
       );
     }
+    recordLoginSuccess(rateKeys);
 
     const db = await ensureDatabaseSync();
     let matchingUser = db.users.find(
@@ -267,18 +306,10 @@ export async function POST(req: NextRequest) {
       authenticated: true,
       admin: matchingUser,
     });
-    res.cookies.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24,
-    });
+    res.cookies.set(SESSION_COOKIE_NAME, token, adminSessionCookieOptions());
     return res;
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Login failed." },
-      { status: 500 }
-    );
+    return errorResponse(err, "Login failed. Please try again.", 500);
   }
 }
 

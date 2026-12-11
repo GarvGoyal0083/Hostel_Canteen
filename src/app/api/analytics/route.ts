@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import {
   computeFinancialMetrics,
@@ -92,9 +93,6 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ error: "Invalid action." }, { status: 400 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Action failed." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Action failed.", 400);
   }
 }

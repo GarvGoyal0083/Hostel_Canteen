@@ -1,22 +1,28 @@
 import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/auth";
+import { errorResponse } from "@/lib/apiError";
 import {
   ensureDatabaseSync,
   listPushNotificationHistory,
   clearPushNotificationHistory,
 } from "@/lib/db/store";
 
+// Staff notification feed (contains order details): admin panel only.
 export async function GET() {
+  const auth = await requireAdminAuth();
+  if (!auth.authorized) return auth.response;
   try {
     await ensureDatabaseSync();
     const notifications = listPushNotificationHistory(5);
     return NextResponse.json({ notifications });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to load notification history";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "Failed to load notification history", 500);
   }
 }
 
 export async function DELETE() {
+  const auth = await requireAdminAuth();
+  if (!auth.authorized) return auth.response;
   try {
     await clearPushNotificationHistory();
     return NextResponse.json({
@@ -25,7 +31,6 @@ export async function DELETE() {
       message: "All notifications cleared.",
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to clear notifications";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "Failed to clear notifications", 500);
   }
 }

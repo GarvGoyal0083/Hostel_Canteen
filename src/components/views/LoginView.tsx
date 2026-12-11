@@ -584,8 +584,8 @@ export function LoginView({
                           required
                           value={regPassword}
                           onChange={(e) => setRegPassword(e.target.value)}
-                          placeholder="Create a private password (min 3 chars)"
-                          minLength={3}
+                          placeholder="Create a private password (min 6 chars)"
+                          minLength={6}
                           maxLength={30}
                           className="input-3d w-full rounded-xl pl-10 pr-10 py-2.5 text-xs text-[#111827]"
                         />

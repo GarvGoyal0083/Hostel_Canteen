@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { getProductImage } from "@/lib/images/store";
 
 export async function GET(req: NextRequest) {
@@ -24,9 +25,6 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to serve image" },
-      { status: 500 }
-    );
+    return errorResponse(err, "Failed to serve image", 500);
   }
 }

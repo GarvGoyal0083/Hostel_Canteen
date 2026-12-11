@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import { notifyCustomerOfOrderStatus } from "@/lib/push/webPush";
 import { ensureDatabaseSync } from "@/lib/db/store";
@@ -55,7 +56,6 @@ export async function POST(req: NextRequest) {
           : "Notification recorded, but student has not enabled push alerts on their device yet.",
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal Server Error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "Request failed. Please try again.", 500);
   }
 }

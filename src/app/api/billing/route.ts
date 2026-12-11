@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireBillingAuth, requireExecutiveAuth } from "@/lib/auth";
 import {
   createExecutiveSale,
@@ -46,9 +47,6 @@ export async function POST(req: NextRequest) {
       { status: 201 }
     );
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create bill." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to create bill.", 400);
   }
 }

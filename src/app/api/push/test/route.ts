@@ -1,14 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sendPushToSubscription } from "@/lib/push/webPush";
 import { ensureDatabaseSync, recordPushNotificationHistory } from "@/lib/db/store";
+import { getAuthenticatedAdmin, getAuthenticatedStudentId } from "@/lib/auth";
+import { errorResponse } from "@/lib/apiError";
+import { parsePushSubscription } from "@/lib/push/validate";
 
 export async function POST(req: NextRequest) {
+  // Only signed-in users (admin panel or student portal) may trigger test pushes.
+  const admin = await getAuthenticatedAdmin();
+  if (!admin && !(await getAuthenticatedStudentId())) {
+    return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
+  }
+
   try {
     await ensureDatabaseSync();
     const body = await req.json();
-    const { subscription } = body;
+    const subscription = parsePushSubscription(body.subscription);
 
-    if (!subscription || !subscription.endpoint || !subscription.keys) {
+    if (!subscription) {
       return NextResponse.json(
         { error: "Valid subscription object required for test notification." },
         { status: 400 }
@@ -40,7 +49,8 @@ export async function POST(req: NextRequest) {
     );
 
     if (result.success) {
-      const historyItem = await recordPushNotificationHistory({
+      // The shared history feed is the staff bell: only record tests sent from the admin panel.
+      const historyItem = !admin ? null : await recordPushNotificationHistory({
         title,
         body: notifBody,
         url: "/",
@@ -57,13 +67,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: result.error || "Failed to deliver test notification.",
+          error: "Failed to deliver test notification.",
         },
         { status: 502 }
       );
     }
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal Server Error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "Failed to send test notification.", 500);
   }
 }

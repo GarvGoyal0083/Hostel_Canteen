@@ -11,13 +11,10 @@ import {
   SaleRecord,
 } from "@/types/pos";
 
-export const VAPID_PUBLIC_KEY =
-  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
-  "BG20jTR8VZqmaRh_mU4yTbFXzs9KdfCSKSq4SzogIE95l1H-B17AfBbXvZHhWPSjps1kUKUawwnXdLIfNdKQNCU";
+// Keys come only from env vars (no fallbacks): generate with `npx web-push generate-vapid-keys`.
+export const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
 
-export const VAPID_PRIVATE_KEY =
-  process.env.VAPID_PRIVATE_KEY ||
-  "VaxmpNiKt6ZwWuBWt_J3z0DQK_2OMk8YUlFwtZ4BLXA";
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || "";
 
 export const VAPID_SUBJECT =
   process.env.VAPID_SUBJECT || "mailto:admin@hostelcanteen.local";
@@ -26,6 +23,10 @@ let isVapidInitialized = false;
 
 function ensureVapidConfigured() {
   if (isVapidInitialized) return;
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+    console.error("[web-push] NEXT_PUBLIC_VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are not set.");
+    return;
+  }
   try {
     webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
     isVapidInitialized = true;

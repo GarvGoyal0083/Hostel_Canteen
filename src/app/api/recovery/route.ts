@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import {
   ensureDatabaseSync,
+  toPublicCustomer,
   readDatabase,
   withTransactionLock,
   writeDatabase,
@@ -213,7 +215,7 @@ export async function GET() {
     recoverable_products_count: recoverableProducts.length,
     recoverable_products: recoverableProducts,
     students_count: db.customers.length,
-    students: db.customers,
+    students: db.customers.map(toPublicCustomer),
   });
 }
 
@@ -409,9 +411,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: "Invalid recovery action." }, { status: 400 });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Recovery failed." },
-      { status: 500 }
-    );
+    return errorResponse(err, "Recovery failed.", 500);
   }
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import { correctPaymentRecord } from "@/lib/db/store";
 
@@ -15,14 +16,6 @@ export async function PATCH(
     const payment = await correctPaymentRecord(id, body, auth.admin.full_name);
     return NextResponse.json({ payment });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to correct payment record.",
-      },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to correct payment record.", 400);
   }
 }

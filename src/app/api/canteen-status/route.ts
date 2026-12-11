@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { getCanteenStatus, updateCanteenStatus } from "@/lib/db/store";
 import { requireAdminAuth } from "@/lib/auth";
 import { notifyShopStatusChange } from "@/lib/push/webPush";
@@ -8,10 +9,7 @@ export async function GET() {
     const status = getCanteenStatus();
     return NextResponse.json({ canteen_status: status });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to get canteen status." },
-      { status: 500 }
-    );
+    return errorResponse(err, "Failed to get canteen status.", 500);
   }
 }
 
@@ -48,9 +46,6 @@ export async function POST(req: NextRequest) {
       canteen_status: updated,
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update status." },
-      { status: 400 }
-    );
+    return errorResponse(err, "Failed to update status.", 400);
   }
 }

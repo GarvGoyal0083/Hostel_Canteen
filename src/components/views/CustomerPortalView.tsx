@@ -491,7 +491,11 @@ export function CustomerPortalView({
 
             {!isAdminPreview && (
               <button
-                onClick={onExitToLogin}
+                onClick={async () => {
+                  // Clear the server-side student session cookie before leaving
+                  await fetch("/api/customer-portal", { method: "DELETE" }).catch(() => undefined);
+                  onExitToLogin();
+                }}
                 className="btn-3d-secondary rounded-xl px-3 py-2 text-xs font-bold text-slate-700 hover:text-red-600 flex items-center gap-1.5 cursor-pointer"
                 title="Exit Portal"
               >
@@ -1387,8 +1391,8 @@ export function CustomerPortalView({
                         required
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Create a private password (min 3 chars)"
-                        minLength={3}
+                        placeholder="Create a private password (min 6 chars)"
+                        minLength={6}
                         maxLength={30}
                         className="input-3d w-full rounded-xl pl-9 pr-9 py-2 text-xs text-[#111827]"
                       />

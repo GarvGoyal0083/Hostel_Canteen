@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { errorResponse } from "@/lib/apiError";
 import { requireAdminAuth } from "@/lib/auth";
 import { broadcastPushToAll } from "@/lib/push/webPush";
 import { ensureDatabaseSync } from "@/lib/db/store";
@@ -33,7 +34,6 @@ export async function POST(req: NextRequest) {
       message: `Broadcast delivered to ${result.sent} subscribed devices.`,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal Server Error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "Request failed. Please try again.", 500);
   }
 }

@@ -37,12 +37,13 @@ export async function GET() {
         message: "🎉 Success! Connected to Hostinger MySQL. Your products, sales, and udhaar are permanently stored on Hostinger and will NEVER be deleted or reset.",
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      console.error("[supabase-status] MySQL connection failed:", err);
+      const code = (err as { code?: unknown })?.code;
       return NextResponse.json({
         configured: true,
         provider: "hostinger_mysql",
         persisting: false,
-        error: `Hostinger MySQL Connection Error: ${message}. Make sure 'Remote MySQL' is enabled in Hostinger with Any Host (%) and the password is correct in Vercel.`,
+        error: `Hostinger MySQL Connection Error${typeof code === "string" ? ` (${code})` : ""}. Make sure 'Remote MySQL' is enabled in Hostinger with Any Host (%) and the password is correct in Vercel.`,
       });
     }
   }
@@ -75,11 +76,12 @@ export async function GET() {
       .maybeSingle();
 
     if (readError) {
+      console.error("[supabase-status] Supabase query error:", readError);
       return NextResponse.json({
         configured: true,
         provider: "supabase",
         persisting: false,
-        error: `Supabase query error: ${readError.message}`,
+        error: "Supabase query error. Check server logs for details.",
       });
     }
 
@@ -91,12 +93,12 @@ export async function GET() {
       message: "Connected to Supabase Cloud.",
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    console.error("[supabase-status] Supabase connection exception:", err);
     return NextResponse.json({
       configured: true,
       provider: "supabase",
       persisting: false,
-      error: `Supabase connection exception: ${message}`,
+      error: "Supabase connection failed. Check server logs for details.",
     });
   }
 }

@@ -1,17 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
-import { savePushSubscription, ensureDatabaseSync } from "@/lib/db/store";
+import { savePushSubscription, ensureDatabaseSync, getActiveCustomer } from "@/lib/db/store";
+import { getAuthenticatedStudentId } from "@/lib/auth";
+import { errorResponse } from "@/lib/apiError";
 
 export async function POST(req: NextRequest) {
   try {
+    const studentId = await getAuthenticatedStudentId();
+    if (!studentId) {
+      return NextResponse.json(
+        { error: "Please sign in to the student portal first." },
+        { status: 401 }
+      );
+    }
+
     await ensureDatabaseSync();
     const body = await req.json();
-    const { token, customer_id, customer_name } = body;
+    const { token } = body;
 
-    if (!token || typeof token !== "string") {
+    if (!token || typeof token !== "string" || token.length > 4096) {
       return NextResponse.json({ error: "FCM token string is required." }, { status: 400 });
     }
 
-    // Save FCM registration token in the application store using an FCM endpoint identifier
+    const student = getActiveCustomer(studentId);
+    if (!student) {
+      return NextResponse.json({ error: "Student account not found." }, { status: 401 });
+    }
+
+    // The device is linked to the logged-in student (never to an id sent by the browser).
     await savePushSubscription({
       endpoint: `fcm:${token}`,
       keys: {
@@ -19,9 +34,9 @@ export async function POST(req: NextRequest) {
         auth: "fcm",
       },
       role: "customer",
-      customer_id: customer_id || null,
-      user_name: customer_name || null,
-      user_agent: req.headers.get("user-agent") || undefined,
+      customer_id: student.id,
+      user_name: student.name,
+      user_agent: req.headers.get("user-agent")?.slice(0, 300) || undefined,
     });
 
     return NextResponse.json({
@@ -29,7 +44,6 @@ export async function POST(req: NextRequest) {
       message: "FCM device registration token registered successfully.",
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal Server Error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "Could not register this device for notifications.", 500);
   }
 }

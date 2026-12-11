@@ -37,7 +37,16 @@ import {
   getSaleActiveFinancials,
   round2,
 } from "@/lib/format";
-import { hashPassword } from "@/lib/password";
+import {
+  burnPasswordCheck,
+  hashPassword,
+  hashPasswordAsync,
+  isPasswordHash,
+  MAX_PASSWORD_LENGTH,
+  MIN_STUDENT_PASSWORD_LENGTH,
+  timingSafeStringEqual,
+  verifyPassword,
+} from "@/lib/password";
 import { isAdminEmail } from "@/lib/roles";
 import {
   fetchRemoteDatabase,
@@ -130,6 +139,11 @@ export async function withTransactionLock<T>(fn: () => Promise<T> | T): Promise<
  * Call this in API GET routes before listing or calculating data.
  */
 export async function ensureDatabaseSync(): Promise<DatabaseSchema> {
+  const db = await syncFromRemote();
+  return (await migratePlainTextCustomerPasswords(db)) ?? db;
+}
+
+async function syncFromRemote(): Promise<DatabaseSchema> {
   try {
     const dbPath = getDbFilePath();
     const needsForce = !fs.existsSync(dbPath);
@@ -265,6 +279,17 @@ export function writeDatabase(db: DatabaseSchema): void {
   }
 }
 
+/** Removes password / password_hash fields from audit snapshots. */
+function scrubSecrets(data: unknown): unknown {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const obj = data as Record<string, unknown>;
+  if (!("password" in obj) && !("password_hash" in obj)) return data;
+  const { password: _p, password_hash: _h, ...rest } = obj;
+  void _p;
+  void _h;
+  return rest;
+}
+
 function appendAudit(
   db: DatabaseSchema,
   entry: Omit<AuditLogRecord, "id" | "created_at">
@@ -273,7 +298,118 @@ function appendAudit(
     id: `aud-${crypto.randomUUID().slice(0, 12)}`,
     created_at: new Date().toISOString(),
     ...entry,
+    ...(entry.previous_data !== undefined ? { previous_data: scrubSecrets(entry.previous_data) } : {}),
+    ...(entry.new_data !== undefined ? { new_data: scrubSecrets(entry.new_data) } : {}),
   });
+}
+
+// ==============================================================================
+// STUDENT PASSWORD SECURITY
+// ==============================================================================
+
+/** Customer as sent to any client: never includes the password hash. */
+export function toPublicCustomer(c: Customer): Customer {
+  const { password: _omit, ...rest } = c;
+  void _omit;
+  return { ...rest, has_password: Boolean(c.password) };
+}
+
+function validateStudentPassword(password: string): void {
+  if (password.length < MIN_STUDENT_PASSWORD_LENGTH) {
+    throw new Error(`Password must be at least ${MIN_STUDENT_PASSWORD_LENGTH} characters long.`);
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`Password must be at most ${MAX_PASSWORD_LENGTH} characters long.`);
+  }
+}
+
+/** Hash for a new/changed student password, or null when none was given. */
+function hashStudentPassword(raw: string | null | undefined): string | null {
+  const password = typeof raw === "string" ? raw.trim() : "";
+  if (!password) return null;
+  validateStudentPassword(password);
+  return hashPassword(password);
+}
+
+const MIGRATION_BATCH = 40;
+
+/**
+ * One-time upgrade of legacy plain-text student passwords (and audit snapshots that
+ * copied them) to scrypt hashes. Runs in small batches so no request takes too long.
+ * Returns the updated database when something changed.
+ */
+async function migratePlainTextCustomerPasswords(
+  db: DatabaseSchema
+): Promise<DatabaseSchema | null> {
+  const needsHash = (db.customers || []).some((c) => c.password && !isPasswordHash(c.password));
+  const needsScrub = (db.audit_logs || []).some(
+    (l) =>
+      scrubSecrets(l.previous_data) !== l.previous_data || scrubSecrets(l.new_data) !== l.new_data
+  );
+  if (!needsHash && !needsScrub) return null;
+
+  try {
+    return await withTransactionLock(async () => {
+      const current = readDatabase();
+      const pending = current.customers
+        .filter((c) => c.password && !isPasswordHash(c.password))
+        .slice(0, MIGRATION_BATCH);
+      const hashes = await Promise.all(
+        pending.map((c) => hashPasswordAsync(String(c.password).trim()))
+      );
+      pending.forEach((c, i) => {
+        c.password = hashes[i];
+      });
+      for (const log of current.audit_logs || []) {
+        log.previous_data = scrubSecrets(log.previous_data);
+        log.new_data = scrubSecrets(log.new_data);
+      }
+      writeDatabase(current);
+      return current;
+    });
+  } catch (err) {
+    console.error("[store] Student password migration failed:", err);
+    return null;
+  }
+}
+
+/**
+ * Student portal login. Only students matching the given name and/or room are considered,
+ * and the password is checked against those students only.
+ */
+export function verifyStudentLogin(
+  identity: { name: string; room_number: string },
+  password: string
+): Customer | null {
+  const db = readDatabase();
+  const norm = (v?: string | null) => (v || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const name = norm(identity.name);
+  const room = norm(identity.room_number);
+
+  const candidates = db.customers.filter((c) => {
+    if (!c.is_active || !c.password) return false;
+    const cName = norm(c.name);
+    const cRoom = norm(c.room_number);
+    if (name && room) return cName === name && cRoom === room;
+    if (name) return cName === name || cRoom === name; // single box may hold a room number
+    return cRoom === room;
+  });
+
+  let match: Customer | null = null;
+  for (const c of candidates) {
+    const stored = String(c.password);
+    const ok = isPasswordHash(stored)
+      ? verifyPassword(password, stored)
+      : timingSafeStringEqual(stored.trim(), password); // legacy value not yet migrated
+    if (ok && !match) match = c;
+  }
+  if (candidates.length === 0) burnPasswordCheck(password);
+  return match ? toPublicCustomer(match) : null;
+}
+
+export function getActiveCustomer(customerId: string): Customer | null {
+  const c = readDatabase().customers.find((x) => x.id === customerId && x.is_active);
+  return c ? toPublicCustomer(c) : null;
 }
 
 // ==============================================================================
@@ -923,7 +1059,7 @@ export function listCustomers(search?: string): Customer[] {
       return b.outstanding_dues - a.outstanding_dues;
     }
     return a.name.localeCompare(b.name);
-  });
+  }).map(toPublicCustomer);
 }
 
 export function getCustomerDetailsWithLedger(customerId: string): {
@@ -1027,7 +1163,7 @@ export function getCustomerDetailsWithLedger(customerId: string): {
   });
 
   return {
-    customer,
+    customer: toPublicCustomer(customer),
     sales,
     payments,
     ledger: ledger.reverse(), // Most recent on top for UI display
@@ -1083,7 +1219,7 @@ export async function createCustomer(
       name,
       room_number: input.room_number?.trim() || null,
       phone: input.phone?.trim() || null,
-      password: input.password?.trim() || null,
+      password: hashStudentPassword(input.password),
       registration_date: now,
       total_purchases: 0,
       total_payments: 0,
@@ -1109,7 +1245,7 @@ export async function createCustomer(
     });
 
     writeDatabase(db);
-    return customer;
+    return toPublicCustomer(customer);
   });
 }
 
@@ -1140,9 +1276,10 @@ export async function updateCustomer(
           : existing.room_number,
       phone:
         input.phone !== undefined ? input.phone?.trim() || null : existing.phone,
+      // A blank password keeps the current one; admins can only set a new password.
       password:
-        input.password !== undefined
-          ? input.password?.trim() || null
+        typeof input.password === "string" && input.password.trim()
+          ? hashStudentPassword(input.password)
           : existing.password || null,
       notes:
         input.notes !== undefined ? input.notes?.trim() || null : existing.notes,
@@ -1165,7 +1302,7 @@ export async function updateCustomer(
     });
 
     writeDatabase(db);
-    return updated;
+    return toPublicCustomer(updated);
   });
 }
 
