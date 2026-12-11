@@ -17,6 +17,8 @@ const supabaseOrigin = (() => {
  * Content-Security-Policy notes:
  * - script-src 'unsafe-inline': Next.js inline hydration scripts + the theme script in layout.tsx.
  *   'unsafe-eval' only in dev (React Refresh). TensorFlow.js (WebGL backend) does not need eval.
+ * - 'wasm-unsafe-eval': TF.js's long.js compiles a tiny WebAssembly helper for 64-bit math.
+ *   This allows WebAssembly compilation only, not JavaScript eval.
  * - https://www.gstatic.com: the push service workers (sw.js, firebase-messaging-sw.js)
  *   importScripts() the Firebase compat SDK from there.
  * - https://*.googleapis.com: Firebase Installations + FCM registration (getToken).
@@ -26,7 +28,7 @@ const supabaseOrigin = (() => {
  */
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' https://www.gstatic.com${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
